@@ -30,7 +30,10 @@ BUILD = ROOT / ".build"
 APP = BUILD / "Agent Eyes Camera.app"
 MAX_REPLY = 2 * 1024 * 1024
 ROTATIONS = (0, 90, 180, 270)
-ROTATION_FILE = Path.home() / "Library/Application Support/Agent Eyes/rotation"
+if sys.platform == "darwin":
+    ROTATION_FILE = Path.home() / "Library/Application Support/Agent Eyes/rotation"
+else:
+    ROTATION_FILE = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "agent-eyes/rotation"
 
 
 class HarnessError(Exception):
@@ -58,6 +61,15 @@ def set_rotation(turn):
             angle = int(turn)
         write_atomic(ROTATION_FILE, f"{angle}\n".encode())
         return angle
+
+
+def helper(*args, wait):
+    """The command that runs a camera operation: on macOS the app, through LaunchServices so that it holds the
+    camera permission; on Linux the V4L2 helper, which speaks the same file protocol. Without `wait` it returns
+    once the operation has started."""
+    if sys.platform == "darwin":
+        return ["/usr/bin/open", "-g", "-n", *(["-W"] if wait else []), "-a", APP, "--args", *args]
+    return [sys.executable, ROOT / "camera/v4l2.py", *([] if wait else ["--detach"]), *args]
 
 
 def warm_frame(selector, rotate, record=None, on_rolling=None, zoom=1, mode="detail"):
@@ -111,7 +123,7 @@ def warm_frame(selector, rotate, record=None, on_rolling=None, zoom=1, mode="det
                         pass
                     else:
                         fcntl.flock(lock, fcntl.LOCK_UN)
-                        launch = ["/usr/bin/open", "-g", "-n", "-a", APP, "--args", "capture", directory]
+                        launch = helper("capture", directory, wait=False)
                         if selector is not None:
                             launch.append(selector)
                         subprocess.run(launch, check=True, stdout=sys.stderr, timeout=10)
@@ -128,11 +140,12 @@ def camera(operation, selector=None, rotate=None, record=None, on_rolling=None, 
     BUILD.mkdir(exist_ok=True)
     with (BUILD / "camera.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        subprocess.run([ROOT / "camera/build"], check=True, stdout=sys.stderr)
+        if sys.platform == "darwin":
+            subprocess.run([ROOT / "camera/build"], check=True, stdout=sys.stderr)
         if operation in ("frame", "record"):
             return warm_frame(selector, rotate, record, on_rolling, zoom, mode)
         with tempfile.TemporaryDirectory(prefix="agent-eyes-") as tmp:
-            args = ["/usr/bin/open", "-g", "-n", "-W", "-a", APP, "--args", operation, tmp]
+            args = helper(operation, tmp, wait=True)
             if selector is not None:
                 args.append(selector)
             subprocess.run(args, check=True, timeout=110, stdout=sys.stderr)
@@ -141,7 +154,8 @@ def camera(operation, selector=None, rotate=None, record=None, on_rolling=None, 
                 raise HarnessError((directory / "error").read_text())
             result = directory / "result.json"
             if not result.exists():
-                raise HarnessError("Camera helper exited without a result. Check the Mac desktop session.")
+                hint = " Check the Mac desktop session." if sys.platform == "darwin" else ""
+                raise HarnessError("Camera helper exited without a result." + hint)
             return json.loads(result.read_text())
 
 
@@ -349,8 +363,14 @@ def view(args):
 
 
 def ports():
-    return sorted(str(p) for p in Path("/dev").glob("cu.*")
-                  if p.name.startswith(("cu.usb", "cu.wchusb", "cu.SLAB_USB")))
+    if sys.platform == "darwin":
+        return sorted(str(p) for p in Path("/dev").glob("cu.*")
+                      if p.name.startswith(("cu.usb", "cu.wchusb", "cu.SLAB_USB")))
+    # Linux: udev's /dev/serial/by-id names, which survive replugging, else the USB serial nodes themselves.
+    by_id = Path("/dev/serial/by-id")
+    if by_id.is_dir() and any(by_id.iterdir()):
+        return sorted(str(p) for p in by_id.iterdir())
+    return sorted(str(p) for p in Path("/dev").glob("tty*") if p.name.startswith(("ttyACM", "ttyUSB")))
 
 
 def select_port(explicit):

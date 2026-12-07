@@ -1,6 +1,6 @@
 # Using the Agent Eyes hardware bench
 
-When asked to inspect a device, run the harness on the Mac connected to its USB camera and serial port. Start from that host's repository root. For a remote bench, use the SSH destination and checkout path supplied by the user or their environment. See [Capture over SSH](README.md#capture-over-ssh) for the client commands.
+When asked to inspect a device, run the harness on the Mac or Linux computer connected to its USB camera and serial port. Start from that host's repository root. For a remote bench, use the SSH destination and checkout path supplied by the user or their environment. See [Capture over SSH](README.md#capture-over-ssh) for the client commands.
 
 Example test request
 
@@ -16,7 +16,7 @@ run_dir=$(mktemp -d)
 
 Check the exit status and open the JPEG with your image viewer. If multiple cameras or serial ports are listed, select the intended device using the name, ID, or port path returned by `devices`. An empty `ports` list can indicate that the board needs power or a USB data connection. Camera-only capture works independently.
 
-If the top of the display points left in the photo, run `./agent-eyes rotate right`. If it points right, use `rotate left`. Capture a fresh frame to verify. The setting persists for the Mac account used to run the harness, including over SSH.
+If the top of the display points left in the photo, run `./agent-eyes rotate right`. If it points right, use `rotate left`. Capture a fresh frame to verify. The setting persists for the account used to run the harness, including over SSH.
 
 By default (`--mode detail`), the web viewer and SSH captures use the highest-resolution camera video format. At the default 1× zoom the IPEVO V4K delivers 3264 × 2448 pixels, or 2448 × 3264 when rotated a quarter turn.
 

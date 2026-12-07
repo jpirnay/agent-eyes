@@ -1,6 +1,6 @@
 # Agent Eyes
 
-Agent Eyes lets an agent inspect a physical display with a USB camera, send a serial command to a device such as an ESP32, and photograph the result. Run the harness on the Mac connected to the hardware, either locally or over SSH.
+Agent Eyes lets an agent inspect a physical display with a USB camera, send a serial command to a device such as an ESP32, and photograph the result. Run the harness on the Mac or Linux computer connected to the hardware, either locally or over SSH.
 
 Agents opening this repository can follow the bench workflow and starter prompt in [AGENTS.md](AGENTS.md).
 
@@ -25,7 +25,7 @@ Inspect `after.jpg` for the expected change. For a slow display, add `--settle 2
 
 ## Capture over SSH
 
-On the client, replace the two example values with your SSH destination and the absolute path to the executable in the remote checkout. Use the Mac account that has camera access.
+On the client, replace the two example values with your SSH destination and the absolute path to the executable in the remote checkout. Use the account that has camera access.
 
 ```sh
 BENCH_HOST='user@your-mac'
@@ -38,7 +38,7 @@ Check the exit status before opening the local JPEG. To write a file on the hard
 
 ## Watch the camera in a browser
 
-On the bench Mac, run `./agent-eyes view` and open `http://127.0.0.1:8765/`. The page takes a fresh still, displays it, then immediately requests the next one. The viewer uses the saved rotation and opens only the camera. To select a camera, run `./agent-eyes --camera "CAMERA NAME" view`.
+On the bench host, run `./agent-eyes view` and open `http://127.0.0.1:8765/`. The page takes a fresh still, displays it, then immediately requests the next one. The viewer uses the saved rotation and opens only the camera. To select a camera, run `./agent-eyes --camera "CAMERA NAME" view`.
 
 Use `./agent-eyes --zoom 1.5 view` for a centered digital zoom, or `./agent-eyes --zoom 1.5 frame -o closeup.jpg` for one JPEG. The factor applies to that invocation and accepts decimals from 1 to 8. At 2×, each output dimension is half the original. Recordings apply their output scale after the crop. In the web viewer, enter a zoom factor and press **Apply** to change the crop for that tab. Tap calibration is saved separately for each zoom level and camera mode.
 
@@ -52,7 +52,7 @@ Open `http://127.0.0.1:8765/` on your computer. Keep the terminal open while wat
 
 ## Tap a CrossPoint screen from the camera view
 
-Run `./agent-eyes view --tap` on the bench Mac and open the **full URL printed in the terminal**, including its private `#` fragment. Over SSH, start a separate viewer on a free port:
+Run `./agent-eyes view --tap` on the bench host and open the **full URL printed in the terminal**, including its private `#` fragment. Over SSH, start a separate viewer on a free port:
 
 ```sh
 ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:8766:127.0.0.1:8766 "$BENCH_HOST" "'$BENCH_CLI' view --tap --listen-port 8766"
@@ -72,11 +72,22 @@ Plain `view` serves a read-only feed. Use `view --public-tap --opencv` to let an
 
 [Recommended USB document camera on Amazon](https://link.amazon/B0dZNpG0k)
 
-The host requires macOS 14 or later, Python 3.9+, and Xcode Command Line Tools with a macOS 14+ SDK. The harness uses the Python standard library and builds a small Swift AVFoundation app into `.build/` on its first camera operation. Camera operations launch it in the logged-in Mac user's desktop session. The SSH client only needs an SSH connection.
+A Mac host requires macOS 14 or later, Python 3.9+, and Xcode Command Line Tools with a macOS 14+ SDK. For a Linux host, see [On Linux](#on-linux). The harness uses the Python standard library and builds a small Swift AVFoundation app into `.build/` on its first camera operation. Camera operations launch it in the logged-in Mac user's desktop session. The SSH client only needs an SSH connection.
 
 1. Plug in and power the devices. Run `./agent-eyes devices` for camera names/IDs, Camera authorization status and candidate USB callout ports.
 2. On first use, run `./agent-eyes authorize` and click **Allow** on the Mac desktop. If access was denied, enable **Agent Eyes Camera** in **System Settings → Privacy & Security → Camera**. By default the helper is signed ad hoc, so rebuilding it (after a change to `camera/main.swift`) can prompt again. To keep the permission across rebuilds, run `camera/signing-setup` once on the hardware host: it creates a self-signed code-signing identity in its own keychain under `~/Library/Application Support/Agent Eyes/`, which the build then uses. Authorize once more after setting it up.
 3. With one camera and one USB serial port, selection is automatic. To select explicitly, pass a name or ID from the inventory to `--camera` and a listed device path to `--port`. Put these options before the subcommand. The corresponding environment variables are `AGENT_EYES_CAMERA` and `AGENT_EYES_PORT`. USB port names can change after reconnecting.
+
+### On Linux
+
+On Linux the camera goes through `camera/v4l2.py` instead of the Swift app. It speaks the same protocol to the harness, so sessions, films, the viewer and taps work unchanged. It needs Python 3.9+ and nothing to build:
+
+- The camera must offer MJPEG, as USB cameras do at their larger sizes. Frames are passed on as the camera encoded them unless a rotation, zoom or film scale applies. Those need Pillow (`pip install Pillow` for the Python that runs Agent Eyes).
+- There is no camera prompt. Your account needs to open `/dev/video*` and the serial port, which usually means the `video` and `dialout` groups (`ls -l` shows the group of each). `./agent-eyes authorize` checks the camera devices.
+- `devices` lists cameras by their `/dev/v4l/by-id` names and serial ports by their `/dev/serial/by-id` names. Both survive replugging. Pass either to `--camera` and `--port`.
+- Like the macOS helper, it leaves exposure, white balance and focus to the camera. Set them with `v4l2-ctl` if a camera hunts.
+
+Tested on one bench, with a 20MP USB camera (MJPEG up to 5120 × 3840 at 27.5 fps and 1920 × 1080 at 30 fps) and an ESP32-S3 e-reader over USB serial.
 
 ## Adjust the camera orientation
 
@@ -89,7 +100,7 @@ If the photo is sideways, turn the image and check a fresh frame.
 
 Use `rotate left` for a counterclockwise turn. Run `rotate` alone to see the current angle, or set an absolute angle with `rotate 0`, `90`, `180`, or `270`. Over SSH, use `ssh -T "$BENCH_HOST" "'$BENCH_CLI' rotate left"`.
 
-The setting applies to all cameras for that Mac account and takes effect on the next optical frame, including in an open session. It is saved in `~/Library/Application Support/Agent Eyes/rotation`. The default `--mode detail` uses the camera video format with the most pixels. For 1920 × 1080 at 30 fps, use `./agent-eyes --mode motion record --duration 2 -o turn/`. Motion mode requires the camera to support that format. A session request can include `"mode":"motion"` or `"mode":"detail"` for one capture. In detail mode, among equally large formats, the helper prefers the one with the highest supported frame rate. The first request starts the camera and allows half a second for exposure to settle. The helper stays warm for 15 seconds after each capture, including standalone frames, firmware steps, session requests and browser previews. Each request gets a new sample. To try a single capture at native orientation, use `./agent-eyes --rotate 0 frame -o preview.jpg`.
+The setting applies to all cameras for that Mac account and takes effect on the next optical frame, including in an open session. It is saved in `~/Library/Application Support/Agent Eyes/rotation` on macOS and in `~/.config/agent-eyes/rotation` on Linux (`$XDG_CONFIG_HOME/agent-eyes/rotation` when that is set). The default `--mode detail` uses the camera video format with the most pixels. For 1920 × 1080 at 30 fps, use `./agent-eyes --mode motion record --duration 2 -o turn/`. Motion mode requires the camera to support that format. A session request can include `"mode":"motion"` or `"mode":"detail"` for one capture. In detail mode, among equally large formats, the helper prefers the one with the highest supported frame rate. The first request starts the camera and allows half a second for exposure to settle. The helper stays warm for 15 seconds after each capture, including standalone frames, firmware steps, session requests and browser previews. Each request gets a new sample. To try a single capture at native orientation, use `./agent-eyes --rotate 0 frame -o preview.jpg`.
 
 ## Serial and session interface
 
