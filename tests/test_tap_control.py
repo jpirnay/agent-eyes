@@ -48,6 +48,59 @@ class TapTest(unittest.TestCase):
             self.assertAlmostEqual(actual[0]*400, expected[0], delta=4)
             self.assertAlmostEqual(actual[1]*600, expected[1], delta=4)
 
+    def test_pattern_reply_gives_square_centres(self):
+        from tap_control import pattern_layout
+        layout = pattern_layout("PATTERN_OK:480:800:40:12,12;428,12;428,748;12,748;68,12")
+        self.assertEqual(layout[0], (32/480, 32/800))
+        self.assertEqual(layout[2], (448/480, 768/800))
+        self.assertEqual(layout[4], (88/480, 32/800))
+        for reply in ("PATTERN_OK", "PATTERN_ERROR:framebuffer lent", "PATTERN_OK:480:800:40:12,12;428,12",
+                      "PATTERN_OK:0:800:40:1,1;2,2;3,3;4,4;5,5", "PATTERN_OK:480:800:40:1,1;2,2;3;4,4;5,5"):
+            with self.assertRaises(ValueError):
+                pattern_layout(reply)
+
+    @unittest.skipUnless(importlib.util.find_spec("cv2"), "optional OpenCV")
+    def test_pattern_finds_the_screens_own_top_left_however_it_is_turned(self):
+        import cv2
+        import numpy as np
+        from tap_control import find_pattern, pattern_layout
+
+        width, height, size = 480, 800, 40
+        squares = [(12, 12), (428, 12), (428, 748), (12, 748), (68, 12)]
+        reply = f"PATTERN_OK:{width}:{height}:{size}:" + ";".join(f"{x},{y}" for x, y in squares)
+        layout = pattern_layout(reply)
+
+        def screen(marks):
+            image = np.full((height, width), 225, np.uint8)
+            for x, y in squares if marks else ():
+                image[y:y+size, x:x+size] = 30
+            return image
+
+        # Where the screen's corners land in a 1200 x 900 frame: upright, turned each way and mirrored, with
+        # some perspective.
+        quads = {
+            "upright": [(400, 80), (790, 110), (770, 820), (380, 800)],
+            "upside down": [(770, 820), (380, 800), (400, 80), (790, 110)],
+            "quarter turn": [(1050, 200), (1080, 640), (220, 660), (200, 230)],
+            "mirrored": [(790, 110), (400, 80), (380, 800), (770, 820)],
+        }
+        for name, quad in quads.items():
+            transform = cv2.getPerspectiveTransform(np.float32([(0, 0), (width, 0), (width, height), (0, height)]),
+                                                    np.float32(quad))
+            frames = []
+            for marks in (False, True):
+                frame = cv2.warpPerspective(screen(marks), transform, (1200, 900), borderValue=70)
+                frame = cv2.add(frame, np.random.default_rng(1).integers(0, 6, frame.shape, np.uint8))
+                frames.append(cv2.imencode(".jpg", frame)[1].tobytes())
+            corners = find_pattern(*frames, layout)
+            for actual, expected in zip(corners, quad):
+                self.assertAlmostEqual(actual[0] * 1200, expected[0], delta=3, msg=name)
+                self.assertAlmostEqual(actual[1] * 900, expected[1], delta=3, msg=name)
+
+        with self.assertRaisesRegex(ValueError, "Found 0 of the 5 squares"):
+            blank = cv2.imencode(".jpg", np.full((900, 1200), 120, np.uint8))[1].tobytes()
+            find_pattern(blank, blank, layout)
+
     def test_control_request_writes_one_crosspoint_command(self):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)

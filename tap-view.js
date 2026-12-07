@@ -3,13 +3,13 @@ const token = document.body.dataset.tapToken || location.hash.slice(1);
 if (token) {
   document.body.classList.add('controls');
   const bar = document.createElement('section');
-  bar.innerHTML = '<nav aria-label="Reader controls"><button id="back">Back</button><button id="detect">Suggest corners</button><button id="manual">Set screen</button><button id="confirm" hidden>Use corners</button><button id="release">Release serial</button></nav><span role="status"></span>';
+  bar.innerHTML = '<nav aria-label="Reader controls"><button id="back">Back</button><button id="pattern">Find screen</button><button id="detect">Suggest corners</button><button id="manual">Set screen</button><button id="confirm" hidden>Use corners</button><button id="release">Release serial</button></nav><span role="status"></span>';
   const overlay = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   overlay.setAttribute('viewBox', '0 0 1 1');
   overlay.setAttribute('preserveAspectRatio', 'none');
   document.body.append(overlay, bar);
   const message = bar.querySelector('span'), confirm = bar.querySelector('#confirm');
-  const detect = bar.querySelector('#detect');
+  const detect = bar.querySelector('#detect'), pattern = bar.querySelector('#pattern');
   let corners = [], armed = false, busy = false;
   const names = ['top left', 'top right', 'bottom right', 'bottom left'];
 
@@ -48,7 +48,17 @@ if (token) {
     return response.json();
   }
   bar.querySelector('#manual').onclick = () => { if (!busy) reset(); };
-  detect.hidden = !document.body.hasAttribute('data-opencv');
+  detect.hidden = pattern.hidden = !document.body.hasAttribute('data-opencv');
+  pattern.onclick = async () => {
+    if (busy) return;
+    busy = true; reset();
+    message.textContent = 'Drawing the pattern on the reader…';
+    try {
+      corners = (await request('/pattern', {zoom: initialZoom})).corners;
+      message.textContent = 'Found the screen from its pattern. Check the outline, then use the corners.';
+    } catch (e) { message.textContent = e.message; }
+    finally { busy = false; draw(); }
+  };
   detect.onclick = async () => {
     if (busy) return;
     busy = true; reset();

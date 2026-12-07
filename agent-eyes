@@ -29,6 +29,8 @@ ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / ".build"
 APP = BUILD / "Agent Eyes Camera.app"
 MAX_REPLY = 2 * 1024 * 1024
+# A pattern is drawn with a full refresh, which takes a few seconds on a slow panel before the reply.
+PATTERN_TIMEOUT = 10
 ROTATIONS = (0, 90, 180, 270)
 ROTATION_FILE = Path.home() / "Library/Application Support/Agent Eyes/rotation"
 
@@ -199,7 +201,7 @@ def view(args):
     serial_fd = None
     serial_context = contextlib.ExitStack()
     if token:
-        from tap_control import screen_point
+        from tap_control import find_pattern, pattern_layout, screen_point
         if args.opencv:
             try:
                 import cv2
@@ -233,6 +235,35 @@ def view(args):
             raise HarnessError(f"Firmware rejected {command}.")
         return {"command": command, "ack": response + "_OK" in lines}
 
+    def find_screen(zoom):
+        # Two frames, of a blank screen and of the pattern's squares on it, then the screen given back.
+        nonlocal serial_fd
+        frames = {}
+        with serial_lock:
+            if serial_fd is None:
+                serial_fd = serial_context.enter_context(serial_port(select_port(args.port), args.baud))
+            try:
+                try:
+                    for step in ("BLANK", "MARKS"):
+                        drain(serial_fd)
+                        send(serial_fd, "CMD:PATTERN:" + step, args.eol)
+                        line = await_line(serial_fd, ("PATTERN_", "CMD_ERROR"), PATTERN_TIMEOUT)
+                        if not line or not line.startswith("PATTERN_OK"):
+                            raise HarnessError("The firmware did not draw the pattern" + (f" ({line})" if line else "")
+                                               + ". CrossPoint development builds with the serial test API have CMD:PATTERN.")
+                        layout = pattern_layout(line)
+                        time.sleep(args.settle)
+                        frames[step] = camera("frame", args.camera, args.rotate, zoom=zoom, mode=args.mode)
+                finally:
+                    with contextlib.suppress(*ERRORS):
+                        send(serial_fd, "CMD:PATTERN:OFF", args.eol)
+                        await_line(serial_fd, ("PATTERN_", "CMD_ERROR"), 2)
+            except ERRORS:
+                serial_context.close()
+                serial_fd = None
+                raise
+        return find_pattern(frames["BLANK"], frames["MARKS"], layout)
+
     def web_zoom(value):
         zoom = float(value)
         if not 1 <= zoom <= 8:
@@ -242,7 +273,7 @@ def view(args):
     class Preview(BaseHTTPRequestHandler):
         def do_POST(self):
             nonlocal serial_fd
-            if not token or self.path not in ("/calibrate", "/tap", "/detect", "/release", "/back"):
+            if not token or self.path not in ("/calibrate", "/tap", "/detect", "/pattern", "/release", "/back"):
                 self.send_error(404)
                 return
             if (self.headers.get("Host", "").partition(":")[0] not in ("localhost", "127.0.0.1")
@@ -275,6 +306,11 @@ def view(args):
                                     reply = {"message": "Release requested. The session exits after its current command."}
                 elif self.path == "/back":
                     reply = send_control("CMD:KEY BACK", "KEY")
+                elif self.path == "/pattern":
+                    if not args.opencv:
+                        self.send_error(404)
+                        return
+                    reply = {"corners": find_screen(web_zoom(data.get("zoom", args.zoom)))}
                 elif self.path == "/detect":
                     if not args.opencv:
                         self.send_error(404)
@@ -438,6 +474,30 @@ def drain(fd):
         data.extend(chunk)
         del data[:-MAX_REPLY]
     return data
+
+
+def await_line(fd, prefixes, timeout):
+    """The first line that starts with one of `prefixes`, read for at most `timeout` seconds; None if none came.
+    Lines before it (logs) are dropped."""
+    deadline = time.monotonic() + timeout
+    pending = bytearray()
+    while time.monotonic() < deadline:
+        if not select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
+            break
+        try:
+            chunk = os.read(fd, 65536)
+        except BlockingIOError:
+            continue
+        if not chunk:
+            raise HarnessError("Serial device disconnected during read.")
+        pending.extend(chunk)
+        *lines, rest = pending.split(b"\n")
+        for line in lines:
+            text = line.decode("utf-8", "replace").strip()
+            if text.startswith(prefixes):
+                return text
+        pending = bytearray(rest[-MAX_REPLY:])
+    return None
 
 
 def send(fd, command, ending):

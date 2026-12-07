@@ -66,6 +66,8 @@ Press **Back** to send one CrossPoint Back key at any time, even before calibrat
 
 For automatic corner suggestions, install `opencv-python-headless` in the Python environment running Agent Eyes and add `--opencv` to `view --tap`. **Suggest corners** outlines a candidate quadrilateral. If it selects the bezel, use **Set screen** to mark the active display yourself. Manual calibration uses only the Python standard library.
 
+With `--opencv`, **Find screen** has the reader draw a calibration pattern (`CMD:PATTERN`, in CrossPoint development builds with the serial test API): a blank screen, then five squares, one in each corner and one beside the top left. The difference of the two frames holds the squares alone, so the outline follows the display's own top left even when the reader sits turned or upside down in the picture, which a detected rectangle cannot tell. The reader redraws its screen afterwards (`CMD:PATTERN:OFF`). Keep the reader and camera still while it runs.
+
 Plain `view` serves a read-only feed. Use `view --public-tap --opencv` to let anyone visiting the viewer calibrate and tap directly, including through a public tunnel. Each private `--tap` process prints a new control link. Anyone with that full link can tap while it runs. The first tap opens the serial port, and the viewer holds it until exit to avoid resets between taps. Choose **Release serial** to free the viewer’s connection or ask an Agent Eyes serial session on the same port to exit after its current command. The camera stays live. The next tap opens the port again. Older sessions and third-party serial monitors must be closed by their owner. Select a port with `--port PATH` before `view` if needed.
 
 ## Setup and device selection
